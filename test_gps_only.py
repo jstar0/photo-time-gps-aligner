@@ -76,6 +76,76 @@ class GPSOnlyTests(unittest.TestCase):
             "-ExifIFD:DateTimeOriginal=2030:07:09 20:00:00", app.write_args(record)
         )
 
+    def test_write_args_always_clears_horizontal_error_when_gps_present(self):
+        for altitude in (None, 0.0, 100.0, -12.5):
+            with self.subTest(altitude=altitude):
+                record = {
+                    "correct_time": False,
+                    "corrected": "2030-07-09T20:00:00-05:00",
+                    "metadata": {},
+                    "gps": {"lat": 10.0, "lon": 20.0, "altitude": altitude},
+                }
+                edits = app.write_args(record)
+                self.assertIn("-GPSHPositioningError=", edits)
+                self.assertTrue(all(arg.startswith("-GPS") for arg in edits))
+                if altitude is None:
+                    self.assertIn("-GPSAltitude=", edits)
+                    self.assertIn("-GPSAltitudeRef=", edits)
+                else:
+                    self.assertNotIn("-GPSAltitude=", edits)
+                    self.assertNotIn("-GPSAltitudeRef=", edits)
+
+    def test_check_metadata_rejects_horizontal_error_with_or_without_altitude(self):
+        base_meta = {
+            "GPS:GPSProcessingMethod": "GPS",
+            "GPS:GPSLatitude": 10.0,
+            "GPS:GPSLatitudeRef": "N",
+            "GPS:GPSLongitude": 20.0,
+            "GPS:GPSLongitudeRef": "E",
+            "GPS:GPSDateStamp": "2030:07:10",
+            "GPS:GPSTimeStamp": "01:00:00",
+        }
+        record_with_alt = {
+            "correct_time": False,
+            "corrected": "2030-07-09T20:00:00-05:00",
+            "metadata": {},
+            "gps": {"lat": 10.0, "lon": 20.0, "altitude": 100.0},
+        }
+        meta_with_alt = {
+            **base_meta,
+            "GPS:GPSAltitude": 100.0,
+            "GPS:GPSAltitudeRef": 0,
+        }
+        app.check_metadata(record_with_alt, meta_with_alt)
+        with self.assertRaisesRegex(ValueError, "Unexpected horizontal error tag"):
+            app.check_metadata(
+                record_with_alt,
+                {**meta_with_alt, "GPS:GPSHPositioningError": 5.0},
+            )
+
+        record_no_alt = {
+            **record_with_alt,
+            "gps": {"lat": 10.0, "lon": 20.0, "altitude": None},
+        }
+        app.check_metadata(record_no_alt, base_meta)
+        with self.assertRaisesRegex(ValueError, "Unexpected horizontal error tag"):
+            app.check_metadata(
+                record_no_alt,
+                {**base_meta, "GPS:GPSHPositioningError": 5.0},
+            )
+        for tag, value in (("GPS:GPSAltitude", 100.0), ("GPS:GPSAltitudeRef", 0)):
+            with self.assertRaisesRegex(ValueError, "Unexpected altitude tag"):
+                app.check_metadata(record_no_alt, {**base_meta, tag: value})
+
+        unmatched_meta = {"GPS:GPSHPositioningError": 5.0}
+        unmatched_record = {
+            "correct_time": False,
+            "corrected": "2030-07-09T20:00:00-05:00",
+            "metadata": unmatched_meta,
+            "gps": None,
+        }
+        app.check_metadata(unmatched_record, unmatched_meta)
+
 
 if __name__ == "__main__":
     unittest.main()

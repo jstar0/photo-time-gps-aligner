@@ -805,10 +805,12 @@ def write_args(record):
             f"-GPSTimeStamp={utc:%H:%M:%S}.{utc.microsecond:06d}",
             "-GPSMapDatum=WGS-84",
             f"-GPSProcessingMethod={gps.get('processing_method', 'GPS')}",
+            # Do not leave stale horizontal accuracy tags from an earlier fix.
+            "-GPSHPositioningError=",
         ]
         if gps["altitude"] is None:
-            # Do not leave stale altitude or accuracy tags from an earlier track.
-            args += ["-GPSAltitude=", "-GPSAltitudeRef=", "-GPSHPositioningError="]
+            # Do not leave stale altitude tags from an earlier track.
+            args += ["-GPSAltitude=", "-GPSAltitudeRef="]
         if gps["altitude"] is not None:
             args += [
                 f"-GPSAltitude={abs(gps['altitude']):.6f}",
@@ -886,15 +888,16 @@ def check_metadata(record, meta):
             "processing_method", "GPS"
         ):
             raise ValueError("GPS processing method mismatch")
+        if "GPS:GPSHPositioningError" in meta:
+            raise ValueError("Unexpected horizontal error tag")
         if record["gps"]["altitude"] is None and any(
             k in meta
             for k in (
                 "GPS:GPSAltitude",
                 "GPS:GPSAltitudeRef",
-                "GPS:GPSHPositioningError",
             )
         ):
-            raise ValueError("Unexpected altitude or horizontal error tag")
+            raise ValueError("Unexpected altitude tag")
         for key, tag, ref in [
             ("lat", "GPSLatitude", "GPSLatitudeRef"),
             ("lon", "GPSLongitude", "GPSLongitudeRef"),
