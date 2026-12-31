@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import uuid
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -993,6 +994,7 @@ def apply(args):
     if unexpected:
         raise ValueError(f"New photos appeared after planning: {unexpected[:5]}")
     if state["phase"] == "write":
+        log_lock = threading.Lock()
 
         def process(i, r):
             logger.info(
@@ -1043,7 +1045,7 @@ def apply(args):
                         check=False,
                         text=True,
                     )
-                with (backup / "exiftool.log").open("a") as log:
+                with log_lock, (backup / "exiftool.log").open("a") as log:
                     log.write(
                         f"{dt.datetime.now(UTC).isoformat()} file={r['original']} returncode={result.returncode}\n{result.stdout}{result.stderr}\n"
                     )
