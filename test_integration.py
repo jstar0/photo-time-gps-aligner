@@ -147,6 +147,50 @@ class IntegrationTests(unittest.TestCase):
                 (root / "restored" / original.name).read_bytes(), original_bytes
             )
 
+    def test_gps_match_with_altitude_clears_stale_accuracy_in_exif_and_xmp(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            photos = root / "photos"
+            photos.mkdir()
+            photo = photos / "photo.ARW"
+            synthetic_raw(photo, "2030:07:09 20:00:00")
+            subprocess.run(
+                [
+                    "exiftool",
+                    "-overwrite_original",
+                    "-GPS:GPSHPositioningError=50",
+                    "-XMP-exif:GPSHPositioningError=50",
+                    "-XMP-exif:GPSLatitude=10",
+                    "-XMP-exif:GPSLongitude=20",
+                    str(photo),
+                ],
+                capture_output=True,
+                check=True,
+            )
+            original = photo.read_bytes()
+            gpx = root / "track.gpx"
+            gpx.write_text(
+                '<gpx><trk><trkseg><trkpt lat="10" lon="20"><ele>424</ele><time>2030-07-10T00:59:59Z</time></trkpt><trkpt lat="10" lon="20"><ele>424</ele><time>2030-07-10T01:00:01Z</time></trkpt></trkseg></trk></gpx>'
+            )
+            backup = root / "recovery"
+            for args in [
+                ("plan", photos, "--gps-only", "--gpx", gpx, "--backup", backup),
+                ("apply", "--backup", backup),
+                ("verify", "--backup", backup),
+                ("restore", "--backup", backup, "--output", root / "restored"),
+            ]:
+                result = subprocess.run(
+                    [sys.executable, app.__file__, *map(str, args)],
+                    capture_output=True,
+                    check=False,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            tags = app.exif([photo], all_tags=True)[0]
+            self.assertEqual(tags["GPS:GPSAltitude"], 424)
+            self.assertEqual([k for k in tags if "GPSHPositioningError" in k], [])
+            self.assertEqual((root / "restored" / photo.name).read_bytes(), original)
+
     def test_gps_only_preserves_dates_names_and_unmatched_bytes_and_can_repeat(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

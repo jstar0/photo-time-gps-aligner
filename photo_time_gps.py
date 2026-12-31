@@ -853,7 +853,10 @@ def check_metadata(record, meta):
     for key in record["metadata"].keys() | meta.keys():
         if key in allowed or key.startswith(("System:", "Composite:", "ExifTool:")):
             continue
-        if key.startswith("GPS:") and record["gps"]:
+        # ExifTool clears the accuracy in XMP together with the one in EXIF.
+        if record["gps"] and (
+            key.startswith("GPS:") or key == "XMP-exif:GPSHPositioningError"
+        ):
             continue
         if record["metadata"].get(key) != meta.get(key):
             raise ValueError(f"Unrelated metadata changed: {key}")
@@ -888,7 +891,7 @@ def check_metadata(record, meta):
             "processing_method", "GPS"
         ):
             raise ValueError("GPS processing method mismatch")
-        if "GPS:GPSHPositioningError" in meta:
+        if {"GPS:GPSHPositioningError", "XMP-exif:GPSHPositioningError"} & meta.keys():
             raise ValueError("Unexpected horizontal error tag")
         if record["gps"]["altitude"] is None and any(
             k in meta
