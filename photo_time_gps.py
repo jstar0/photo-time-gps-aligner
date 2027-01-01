@@ -1320,10 +1320,15 @@ def restore(args):
             )
         source = None
         meta = None
+        seen_candidates = set()
         for key in ["stage", "original", "target"]:
             candidate = folder / r[key]
             if not candidate.exists():
                 continue
+            identity = candidate.resolve()
+            if identity in seen_candidates:
+                continue
+            seen_candidates.add(identity)
             candidate_meta = exif([candidate])[0]
             offset, length = strip(candidate_meta, candidate.stat().st_size)
             if (
@@ -1335,28 +1340,35 @@ def restore(args):
         if source is None:
             raise ValueError(f"Photo missing: {r['original']}")
         temp = target.with_suffix(target.suffix + ".restoring")
-        with temp.open("wb") as out:
-            reconstructed(backup, i, r, source, meta, out)
-            out.flush()
-            os.fsync(out.fileno())
-        birthtime = r["backup"].get("birthtime")
-        if (
-            birthtime is not None
-            and sys.platform == "darwin"
-            and shutil.which("SetFile")
-        ):
-            value = dt.datetime.fromtimestamp(birthtime, UTC).strftime(
-                "%Y:%m:%d %H:%M:%S+00:00"
-            )
-            subprocess.run(
-                ["exiftool", f"-FileCreateDate={value}", str(temp)],
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-        os.utime(temp, ns=(r["backup"]["atime_ns"], r["backup"]["mtime_ns"]))
-        os.chmod(temp, r["backup"]["mode"] & 0o777)
-        temp.rename(target)
+        opened = False
+        try:
+            with temp.open("wb") as out:
+                opened = True
+                reconstructed(backup, i, r, source, meta, out)
+                out.flush()
+                os.fsync(out.fileno())
+            birthtime = r["backup"].get("birthtime")
+            if (
+                birthtime is not None
+                and sys.platform == "darwin"
+                and shutil.which("SetFile")
+            ):
+                value = dt.datetime.fromtimestamp(birthtime, UTC).strftime(
+                    "%Y:%m:%d %H:%M:%S+00:00"
+                )
+                subprocess.run(
+                    ["exiftool", f"-FileCreateDate={value}", str(temp)],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+            os.utime(temp, ns=(r["backup"]["atime_ns"], r["backup"]["mtime_ns"]))
+            os.chmod(temp, r["backup"]["mode"] & 0o777)
+            temp.rename(target)
+        except BaseException:
+            if opened:
+                temp.unlink(missing_ok=True)
+            raise
         print(f"Restored {i + 1}/{len(manifest['records'])}", flush=True)
 
 
