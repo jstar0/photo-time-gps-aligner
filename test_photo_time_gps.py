@@ -722,5 +722,125 @@ class CompatibilityEntryPointTests(unittest.TestCase):
         self.assertIn("{plan,apply,verify,restore}", compatibility.stdout)
 
 
+class PlanValidationTests(unittest.TestCase):
+    def make_args(self, folder, gpx_path, **overrides):
+        values = {
+            "folder": folder,
+            "backup": folder.parent / "backup",
+            "gpx": [gpx_path],
+            "timeline": None,
+            "calibration": None,
+            "reference": None,
+            "actual": None,
+            "timezone": "UTC",
+            "extensions": "ARW",
+            "prefix": "DSC",
+            "digits": 4,
+            "rename": False,
+            "gps_only": False,
+            "only_missing_gps": False,
+            "resume": False,
+            "max_gap": 60,
+        }
+        values.update(overrides)
+        return argparse.Namespace(**values)
+
+    def make_photo_and_gpx(self, folder):
+        photo = folder / "DSC0001.ARW"
+        photo.write_bytes(b"header" + b"raw" * 100)
+        gpx = folder / "track.gpx"
+        gpx.write_text(
+            "<gpx><trk><trkseg>"
+            '<trkpt lat="0" lon="0"><time>2030-07-10T01:00:00Z</time></trkpt>'
+            "</trkseg></trk></gpx>"
+        )
+        meta = {
+            "SourceFile": str(photo),
+            "ExifIFD:DateTimeOriginal": "2030:07:10 01:00:00",
+            "ExifIFD:OffsetTimeOriginal": "+00:00",
+            "System:FileSize": photo.stat().st_size,
+            "System:FileModifyDate": dt.datetime.fromtimestamp(
+                photo.stat().st_mtime, fix.UTC
+            ).strftime("%Y:%m:%d %H:%M:%S%z"),
+            "SubIFD:StripOffsets": 6,
+            "SubIFD:StripByteCounts": 300,
+            "Sony:ShutterCount": 1,
+        }
+        return photo, gpx, meta
+
+    def test_invalid_prefix_rejected_upfront_only_when_renaming(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(fix, "exif") as exif,
+            patch.object(fix, "load_tracks") as load_tracks,
+        ):
+            folder = Path(directory).resolve() / "photos"
+            folder.mkdir()
+            _, gpx, _ = self.make_photo_and_gpx(folder)
+            for bad_prefix in ("bad/prefix", "", "a b", "DSC\n"):
+                with self.subTest(prefix=bad_prefix):
+                    args = self.make_args(folder, gpx, rename=True, prefix=bad_prefix)
+                    with self.assertRaisesRegex(
+                        ValueError,
+                        "Prefix must contain only letters, digits, underscores or hyphens",
+                    ):
+                        fix.plan(args)
+            exif.assert_not_called()
+            load_tracks.assert_not_called()
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory).resolve() / "photos"
+            folder.mkdir()
+            photo, gpx, meta = self.make_photo_and_gpx(folder)
+            args = self.make_args(folder, gpx, rename=False, prefix="bad/prefix")
+            with (
+                patch.object(fix, "exif", return_value=[meta]) as exif,
+                patch.object(fix.subprocess, "check_output", return_value="test"),
+            ):
+                fix.plan(args)
+            exif.assert_called_once_with([photo], all_tags=True)
+            manifest = fix.load(args.backup)
+            self.assertEqual(
+                [r["target"] for r in manifest["records"]], ["DSC0001.ARW"]
+            )
+
+    def test_empty_extensions_rejected_upfront_and_trailing_commas_ignored(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(fix, "exif") as exif,
+            patch.object(fix, "load_tracks") as load_tracks,
+        ):
+            folder = Path(directory).resolve() / "photos"
+            folder.mkdir()
+            _, gpx, _ = self.make_photo_and_gpx(folder)
+            for bad_extensions in ("", "   ", ",", " , , ", ".", "..., ."):
+                with self.subTest(extensions=bad_extensions):
+                    args = self.make_args(folder, gpx, extensions=bad_extensions)
+                    with self.assertRaisesRegex(
+                        ValueError,
+                        "--extensions must include at least one file extension",
+                    ):
+                        fix.plan(args)
+            exif.assert_not_called()
+            load_tracks.assert_not_called()
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory).resolve() / "photos"
+            folder.mkdir()
+            photo, gpx, meta = self.make_photo_and_gpx(folder)
+            (folder / "notes.txt").write_text("ignore")
+            args = self.make_args(folder, gpx, extensions=" , ARW , . , ")
+            with (
+                patch.object(fix, "exif", return_value=[meta]) as exif,
+                patch.object(fix.subprocess, "check_output", return_value="test"),
+            ):
+                fix.plan(args)
+            exif.assert_called_once_with([photo], all_tags=True)
+            manifest = fix.load(args.backup)
+            self.assertEqual(
+                [r["original"] for r in manifest["records"]], ["DSC0001.ARW"]
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -441,9 +441,17 @@ def plan(args):
             and actual.utcoffset() != actual.astimezone(zone).utcoffset()
         ):
             raise ValueError("--actual UTC offset disagrees with --timezone")
+    if rename and not re.fullmatch(r"[A-Za-z0-9_-]+", args.prefix):
+        raise ValueError(
+            "Prefix must contain only letters, digits, underscores or hyphens"
+        )
     extensions = {
-        "." + x.strip().lstrip(".").lower() for x in args.extensions.split(",")
+        "." + ext
+        for x in args.extensions.split(",")
+        if (ext := x.strip().lstrip(".").lower())
     }
+    if not extensions:
+        raise ValueError("--extensions must include at least one file extension")
     files = sorted(
         p
         for p in folder.iterdir()
@@ -607,10 +615,6 @@ def plan(args):
         name = (
             f"{args.prefix}{i:0{args.digits}d}{p.suffix.upper()}" if rename else p.name
         )
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", args.prefix):
-            raise ValueError(
-                "Prefix must contain only letters, digits, underscores or hyphens"
-            )
         target = folder / name
         if target.is_symlink() or (
             target.exists() and file_identity(target) not in selected_identities
